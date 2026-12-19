@@ -43,7 +43,7 @@ window focusing (like a tiling WM).
 
 - Install via the GNOME Extensions website
 
-- Or manually install it by unziping and pasting the  current release into `~/.local/share/gnome-shell/extensions/focus-control@yourname/`.
+- Or manually install it by unzipping the current release into `~/.local/share/gnome-shell/extensions/focuscontrol@itsfernn/`.
 
 ---
 
