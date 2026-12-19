@@ -95,18 +95,6 @@ export default class Preferences extends ExtensionPreferences {
     }
 
 
-    _entryRow(settings, schemaKey) {
-        const settingsSchemaKey = settings.settings_schema.get_key(schemaKey);
-        const row = new Adw.EntryRow({
-            title: settingsSchemaKey.get_summary() ?? undefined,
-            editable: true,
-            show_apply_button: true,
-        });
-        settings.bind(schemaKey, row, "text", Gio.SettingsBindFlags.DEFAULT);
-
-        return row;
-    }
-
     #escape(text) {
         return text.split(">").map(t => t.replace("<", "")).join(" + ");
     }
@@ -145,10 +133,10 @@ export default class Preferences extends ExtensionPreferences {
                 label.label = `<i>no Keybinding</i>`;
             }
         };
-        let acceleratorName = undefined;
         updateLabel();
 
         row.connect("activated", () => {
+            let acceleratorName = undefined;
             const dialog = new Adw.MessageDialog({
                 heading: "Set shortcut",
                 modal: true,
