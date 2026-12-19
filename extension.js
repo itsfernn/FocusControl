@@ -2,7 +2,6 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
-
 import St from 'gi://St';
 import GLib from 'gi://GLib';
 
@@ -13,22 +12,19 @@ const Direction = {
     RIGHT: 'right',
 };
 
-let showHighlight = true;
-
-let overviewSignalIds = [null, null];
-let windowSignalIds = [null, null];
-let focusSignalId = null;
-
-let timerId = null;
-
-let focusWindow = null;
-let highlightRect = null;
-
-
 export default class FocusControl extends Extension {
 
     enable() {
         this._settings = this.getSettings();
+
+        this._showHighlight = true;
+        this._focusWindow = null;
+        this._highlightRect = null;
+        this._timerId = null;
+        this._highlightStyle = null;
+        this._overviewSignalIds = [null, null];
+        this._windowSignalIds = [null, null];
+        this._focusSignalId = null;
 
         this._registerHotkey('focus-up', () => this.changeFocus(Direction.UP));
         this._registerHotkey('focus-down', () => this.changeFocus(Direction.DOWN));
@@ -40,89 +36,88 @@ export default class FocusControl extends Extension {
 
 
     disable() {
-        this._settings = null;
-        showHighlight = null;
-
         this._unregisterHotkey('focus-up');
         this._unregisterHotkey('focus-down');
         this._unregisterHotkey('focus-left');
         this._unregisterHotkey('focus-right');
 
-        this._destroyHighlight();
-        this._destroyTimer();
-
         this._disconnectSignals();
+        this._destroyTimer();
+        this._destroyHighlight();
+
+        this._settings = null;
     }
 
 
     _setupSignals() {
-        overviewSignalIds[0] = Main.overview.connect('shown', () => {
-            showHighlight = false;
+        this._overviewSignalIds[0] = Main.overview.connect('shown', () => {
+            this._showHighlight = false;
+            this._destroyTimer();
+            this._highlightRect?.hide();
         });
 
-        overviewSignalIds[1] = Main.overview.connect('hidden', () => {
-            showHighlight = true;
-            if (focusWindow) {
-                this.drawHighlightAroundWindow(focusWindow);
+        this._overviewSignalIds[1] = Main.overview.connect('hidden', () => {
+        this._showHighlight = !Main.overview.visible;
+            if (this._focusWindow) {
+                this.drawHighlightAroundWindow(this._focusWindow);
             }
         });
 
-        focusSignalId = global.display.connect('notify::focus-window', () => {
-            if (focusWindow) {
-                for (let i = 0; i < windowSignalIds.length; i++) {
-                    if (windowSignalIds[i]) {
-                        focusWindow.disconnect(windowSignalIds[i]);
-                        windowSignalIds[i] = null;
-                    }
-                }
-            }
+        this._focusSignalId = global.display.connect('notify::focus-window', () => {
+            this._disconnectWindowSignals();
 
-            // update to new window
-            focusWindow = global.display.get_focus_window();
-            if (!focusWindow)
+            this._focusWindow = global.display.get_focus_window();
+            if (!this._focusWindow) {
+                this._highlightRect?.hide();
                 return;
+            }
 
-            // connect new signals
-            windowSignalIds[0] = focusWindow.connect('size-changed', () => {
-                this.drawHighlightAroundWindow(focusWindow);
+            this._windowSignalIds[0] = this._focusWindow.connect('size-changed', () => {
+                if (this._highlightRect?.visible)
+                    this.drawHighlightAroundWindow(this._focusWindow);
             });
-            windowSignalIds[1] = focusWindow.connect('position-changed', () => {
-                this.drawHighlightAroundWindow(focusWindow);
+            this._windowSignalIds[1] = this._focusWindow.connect('position-changed', () => {
+                if (this._highlightRect?.visible)
+                    this.drawHighlightAroundWindow(this._focusWindow);
             });
 
-            this.drawHighlightAroundWindow(focusWindow);
+            this.drawHighlightAroundWindow(this._focusWindow);
         });
+    }
 
+    _disconnectWindowSignals() {
+        if (!this._focusWindow)
+            return;
+
+        for (let i = 0; i < this._windowSignalIds.length; i++) {
+            if (this._windowSignalIds[i]) {
+                this._focusWindow.disconnect(this._windowSignalIds[i]);
+                this._windowSignalIds[i] = null;
+            }
+        }
     }
 
     _disconnectSignals() {
-        for (let i = 0; i < overviewSignalIds.length; i++) {
-            if (overviewSignalIds[i]) {
-                Main.overview.disconnect(overviewSignalIds[i]);
-                overviewSignalIds[i] = null;
+        for (let i = 0; i < this._overviewSignalIds.length; i++) {
+            if (this._overviewSignalIds[i]) {
+                Main.overview.disconnect(this._overviewSignalIds[i]);
+                this._overviewSignalIds[i] = null;
             }
         }
 
-        if (focusSignalId) {
-            global.display.disconnect(focusSignalId);
-            focusSignalId = null;
+        if (this._focusSignalId) {
+            global.display.disconnect(this._focusSignalId);
+            this._focusSignalId = null;
         }
 
-        if (focusWindow) {
-            for (let i = 0; i < windowSignalIds.length; i++) {
-                if (windowSignalIds[i]) {
-                    focusWindow.disconnect(windowSignalIds[i]);
-                    windowSignalIds[i] = null;
-                }
-            }
-            focusWindow = null;
-        }
+        this._disconnectWindowSignals();
+        this._focusWindow = null;
     }
 
     _registerHotkey(name, callback) {
         Main.wm.addKeybinding(
             name,                         // GSettings key
-            this._settings,                     // Where the keybinding is stored
+            this._settings,               // Where the keybinding is stored
             Meta.KeyBindingFlags.NONE,
             Shell.ActionMode.NORMAL,      // Hotkeys work in normal mode
             callback                      // THIS FUNCTION RUNS ON KEY PRESS
@@ -135,6 +130,8 @@ export default class FocusControl extends Extension {
 
     changeFocus(dir) {
         const currentWindow = global.display.get_focus_window();
+        if (!currentWindow)
+            return;
 
         const workspace = global.workspace_manager.get_active_workspace();
         const windows = workspace.list_windows().filter(win => !(
@@ -151,7 +148,6 @@ export default class FocusControl extends Extension {
         const threshold = 10; // pixels
 
         for (const win of windows) {
-            if (win === currentWindow) continue;
             const fw = win.get_frame_rect();
 
             // Direction filter
@@ -212,68 +208,59 @@ export default class FocusControl extends Extension {
 
 
     _destroyHighlight() {
-        if (highlightRect) {
-            Main.uiGroup.remove_child(highlightRect);
-            highlightRect.destroy();
-            highlightRect = null;
+        if (this._highlightRect) {
+            this._highlightRect.destroy();
+            this._highlightRect = null;
+            this._highlightStyle = null;
         }
     }
 
     _destroyTimer() {
-        if (timerId) {
-            GLib.source_remove(timerId);
-            timerId = null;
+        if (this._timerId) {
+            GLib.source_remove(this._timerId);
+            this._timerId = null;
         }
     }
 
     drawHighlightAroundWindow(window) {
-        if (!showHighlight) {
+        if (!this._showHighlight || !window) {
             return;
         }
 
-        if (!highlightRect) {
-            highlightRect = new St.Widget({ reactive: false });
-            Main.uiGroup.add_child(highlightRect);
+        if (!this._highlightRect) {
+            this._highlightRect = new St.Widget({ reactive: false });
+            Main.uiGroup.add_child(this._highlightRect);
         }
-
-        if (!window) {
-            log("No focused window found to highlight.");
-            return;
-        }
+        Main.uiGroup.set_child_above_sibling(this._highlightRect, null);
 
         const cw = window.get_frame_rect();
 
-
-        const border_color = this._settings.get_string('border-color') || "#3caadc";
-        const corner_radius = this._settings.get_int('corner-radius') || 10;
-        const border_width = this._settings.get_int('border-width') || 4;
+        const border_color = this._settings.get_string('border-color');
+        const corner_radius = this._settings.get_int('corner-radius');
+        const border_width = this._settings.get_int('border-width');
 
         const style = 'border: ' + border_width + 'px solid ' + border_color + '; ' +
             'border-radius: ' + corner_radius + 'px; ';
 
+        if (style !== this._highlightStyle) {
+            this._highlightRect.set_style(style);
+            this._highlightStyle = style;
+        }
 
-        highlightRect.set_position(cw.x, cw.y);
-        highlightRect.set_size(cw.width, cw.height);
-        highlightRect.set_style(style);
-        highlightRect.show();
+        this._highlightRect.set_position(cw.x, cw.y);
+        this._highlightRect.set_size(cw.width, cw.height);
+        this._highlightRect.show();
 
-
-
-        const duration = this._settings.get_int('highlight-duration') || 350;
+        const duration = this._settings.get_int('highlight-duration');
 
         this._destroyTimer();
 
-        timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, duration, () => {
-            highlightRect.hide();
-            timerId = null;
-            return GLib.SOURCE_REMOVE
-        });
-
+        if (duration > 0) {
+            this._timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, duration, () => {
+                this._highlightRect?.hide();
+                this._timerId = null;
+                return GLib.SOURCE_REMOVE;
+            });
+        }
     }
 }
-
-
-
-
-
-
