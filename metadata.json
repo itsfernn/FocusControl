@@ -6,5 +6,6 @@
         "49"
     ],
     "settings-schema": "org.gnome.shell.extensions.focuscontrol",
-    "url": "https://github.com/itsfernn/FocusControl"
+    "url": "https://github.com/itsfernn/FocusControl",
+    "version": 2
 }
